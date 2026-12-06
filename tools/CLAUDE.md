@@ -196,6 +196,25 @@ Design (proposal):
    `Abbreviations/`), pure functions over SLP1, no new dependency. Do not copy
    tables from licence-restricted external analysers.
 
+## Fork and upstream sync
+
+This repository (`fuszenecker/SanskritCslOrig`) is a fork of
+`sanskrit-lexicon/csl-orig` and must stay mergeable with it:
+
+- Keep **every** change of ours inside `tools/` and our own workflow file
+  `.github/workflows/sanskrit-dictionaries.yml`. Never edit upstream files
+  (root README/CHANGELOG/CLAUDE.md, other workflows, `scripts/`, `v02/`):
+  that is the only place conflicts could come from.
+- Merge PRs into `main` with a **merge commit** (release tags point at PR-branch
+  commits, which must stay in `main`'s history).
+- Update from upstream by merging, never by resetting:
+  `git fetch upstream && git checkout main && git merge upstream/main && git push`
+  (remote `upstream` = https://github.com/sanskrit-lexicon/csl-orig.git), or
+  GitHub's *Sync fork → Update branch*. Never *Discard commits*.
+- Inherited upstream workflows also run in the fork. On PRs only the read-only
+  linters (F821, changelog lint) fire; `update-stardict` fires only when `v02/**`
+  changes on `main`, so it never runs for `tools/` changes.
+
 ## Conventions
 
 - Files are UTF-8 **without BOM** (`new UTF8Encoding(false)` when writing).
