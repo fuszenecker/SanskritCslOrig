@@ -1,0 +1,14 @@
+SanskritDictionaries (the `ds` command)
+Source: https://github.com/sanskrit-lexicon/csl-orig (tools/)
+
+The program is part of the csl-orig repository.
+
+The bundled dictionary data (/usr/share/sanskrit-dictionaries/v02, or the v02
+folder of the Windows installation) is licensed per dictionary. The terms of
+each dictionary are stated in its header file, <code>/<code>header.xml, next to
+the data; LICENSE_SURVEY.md in this directory summarises them. Most dictionaries
+are CC BY-NC-SA 3.0 (© The Sanskrit Library and Thomas Malten); abch, acph,
+acsj, armh, lrv, nmmb and nybj are GPL-3.0; lan and pwkvn are CC BY 4.0.
+
+Not included: `ap` (all rights reserved, no redistribution without permission)
+and `fri` (no licence metadata). See bundle-exclude.txt in the source tree.

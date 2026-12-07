@@ -1,0 +1,15 @@
+Package: sanskrit-dictionaries
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: csl-orig contributors <noreply@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.27), libgcc-s1 | libgcc1, libstdc++6
+Section: text
+Priority: optional
+Homepage: https://github.com/sanskrit-lexicon/csl-orig
+Description: offline lookup in the Cologne Digital Sanskrit Dictionaries
+ The `ds` command searches the Cologne Digital Sanskrit Dictionaries
+ (Monier-Williams, Apte 1890, Böhtlingk, Śabdakalpadruma and many more)
+ completely offline. Input and output in SLP1, Harvard-Kyoto, ITRANS,
+ IAST or Devanagari; normalised matching, wildcards and "did you mean"
+ suggestions. The dictionary sources are included.

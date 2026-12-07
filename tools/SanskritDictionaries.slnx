@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SanskritDictionaries/SanskritDictionaries.csproj" />
+  <Project Path="SanskritDictionaries.Tests/SanskritDictionaries.Tests.csproj" />
+</Solution>

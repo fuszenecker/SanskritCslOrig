@@ -1,0 +1,4 @@
+# Dictionaries NOT redistributed in the .deb/.rpm/NSIS packages (one code per line).
+# Source: docs/LICENSE_SURVEY.md (2026-12-04).
+ap    # "All rights reserved" – no storing or reproduction without permission of Prasad Prakashan
+fri   # friheader.xml is empty – no license metadata, so redistribution terms are unknown

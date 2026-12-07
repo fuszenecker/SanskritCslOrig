@@ -1,0 +1,261 @@
+# SanskritDictionaries (`ds`, in tools/): test, build .deb/.rpm/NSIS packages,
+# install-test every package, and publish a GitHub release for a tag
+# `sanskrit-dictionaries-vX.Y.Z`. Never edits dictionary source.
+name: SanskritDictionaries
+
+on:
+  push:
+    branches: [main]
+    tags: ["sanskrit-dictionaries-v*"]
+    paths:
+      - "tools/**"
+      - ".github/workflows/sanskrit-dictionaries.yml"
+  pull_request:
+    paths:
+      - "tools/**"
+      - ".github/workflows/sanskrit-dictionaries.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanskrit-dictionaries-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  test:
+    name: Test (unit, end-to-end, real data)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test
+        working-directory: tools
+        run: dotnet test SanskritDictionaries.slnx -c Release --logger "console;verbosity=normal"
+
+  package:
+    name: Build packages
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm nsis
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/sanskrit-dictionaries-v* ]]; then
+            version="${GITHUB_REF#refs/tags/sanskrit-dictionaries-v}"
+            # a release needs its CHANGELOG section (it becomes the release notes)
+            tools/packaging/release-notes.sh "$version" > /dev/null
+          else
+            base=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' tools/SanskritDictionaries/SanskritDictionaries.csproj)
+            version="${base}-ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+      - name: Publish binaries
+        run: |
+          for rid in linux-x64 linux-arm64 win-x64; do
+            tools/packaging/publish.sh "$rid" "${{ steps.version.outputs.version }}" "pub/$rid"
+          done
+      - name: Build .deb and .rpm
+        run: |
+          for rid in linux-x64 linux-arm64; do
+            SD_PUBLISH_DIR="pub/$rid" tools/packaging/build-deb.sh "${{ steps.version.outputs.version }}" "$rid" dist
+            SD_PUBLISH_DIR="pub/$rid" tools/packaging/build-rpm.sh "${{ steps.version.outputs.version }}" "$rid" dist
+          done
+      - name: Build Windows installer
+        run: SD_PUBLISH_DIR=pub/win-x64 tools/packaging/build-nsis.sh "${{ steps.version.outputs.version }}" dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * | tee SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-deb:
+    name: Install test .deb (${{ matrix.arch }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Install
+        run: sudo apt-get install -y "./$(ls dist/*_${{ matrix.arch }}.deb)"
+      - name: Smoke test
+        run: |
+          set -x
+          test -L /usr/bin/ds
+          test -f /usr/share/sanskrit-dictionaries/v02/mw/mw.txt
+          test -f /usr/share/sanskrit-dictionaries/v02/mw/mwheader.xml
+          test ! -e /usr/share/sanskrit-dictionaries/v02/ap      # not redistributable
+          test ! -e /usr/share/sanskrit-dictionaries/v02/fri
+          ds --version | grep -F "${{ needs.package.outputs.version }}"
+          ds index                                                 # parses every bundled dictionary
+          ds kRtvA --no-color | tee out.txt
+          grep -F "having done" out.txt
+          ds kRtvA -d mw -x --no-color | grep -F "⟨indeclinable participle⟩"
+          ds कृत्वा -d mw -o deva --no-color | grep -F "कृत्वा"
+          ds deva -d skd --no-color | grep -F "devaḥ"
+          ( ds krtva -d mw --no-color || test $? -eq 1 ) | grep -F "Did you mean"
+          ds dicts | grep -F "* mw"
+      - name: Remove
+        run: |
+          sudo apt-get remove -y sanskrit-dictionaries
+          test ! -e /usr/bin/ds
+
+  verify-rpm:
+    name: Install test .rpm (Fedora)
+    needs: package
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Install
+        run: dnf install -y dist/*.x86_64.rpm
+      - name: Smoke test
+        run: |
+          set -x
+          test -L /usr/bin/ds
+          test ! -e /usr/share/sanskrit-dictionaries/v02/ap
+          rpm -V sanskrit-dictionaries                              # files intact (not stripped)
+          ds --version
+          ds kRtvA -d mw,skd,ae --no-color | grep -F "having done"
+          ds kRtvA -d mw -x --no-color | grep -F "⟨indeclinable participle⟩"
+          ds able -d ae -o hk --no-color | grep -F "samartha"
+      - name: Remove
+        run: |
+          dnf remove -y sanskrit-dictionaries
+          test ! -e /usr/bin/ds
+
+  verify-nsis:
+    name: Install test Windows installer
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Install silently
+        run: |
+          $setup = Get-ChildItem dist/*-win-x64-setup.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+      - name: Smoke test
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $dir = Join-Path $env:ProgramFiles 'SanskritDictionaries'
+          foreach ($f in 'SanskritDictionaries.exe', 'ds.cmd', 'uninstall.exe', 'v02\mw\mw.txt', 'docs\copyright.txt') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing $f" }
+          }
+          if (Test-Path (Join-Path $dir 'v02\ap')) { throw "ap must not be bundled" }
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if (-not ($machinePath -split ';' -contains $dir)) { throw "install dir not on PATH" }
+          $ds = Join-Path $dir 'ds.cmd'
+          & $ds --version
+          $out = & $ds kRtvA -d mw --no-color | Out-String
+          Write-Output $out
+          if ($out -notmatch 'having done') { throw "lookup failed" }
+          $out = & $ds kRtvA -d mw -x --no-color | Out-String
+          if ($out -notmatch 'indeclinable participle') { throw "--expand failed" }
+          $out = & $ds kRtvA -d mw -o deva --no-color | Out-String
+          if ($out -notmatch 'कृत्वा') { throw "devanagari output failed" }
+          & $ds config
+      - name: Uninstall silently
+        run: |
+          $dir = Join-Path $env:ProgramFiles 'SanskritDictionaries'
+          # _?= keeps the uninstaller in place so -Wait really waits for it
+          $p = Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S', "_?=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstaller exit code $($p.ExitCode)" }
+          if (Test-Path (Join-Path $dir 'SanskritDictionaries.exe')) { throw "exe still present" }
+          if (Test-Path (Join-Path $dir 'v02')) { throw "data still present" }
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if ($machinePath -split ';' -contains $dir) { throw "install dir still on PATH" }
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/sanskrit-dictionaries-v')
+    needs: [package, verify-deb, verify-rpm, verify-nsis]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Release notes
+        run: |
+          version="${{ needs.package.outputs.version }}"
+          {
+            tools/packaging/release-notes.sh "$version"
+            echo
+            echo "### Downloads"
+            echo
+            echo "| System | Package |"
+            echo "|---|---|"
+            for f in dist/*; do
+              n=$(basename "$f")
+              case "$n" in
+                *_amd64.deb)   echo "| Debian / Ubuntu (x86_64) | \`$n\` |" ;;
+                *_arm64.deb)   echo "| Debian / Ubuntu (arm64) | \`$n\` |" ;;
+                *.x86_64.rpm)  echo "| Fedora / RHEL / openSUSE (x86_64) | \`$n\` |" ;;
+                *.aarch64.rpm) echo "| Fedora / RHEL / openSUSE (arm64) | \`$n\` |" ;;
+                *setup.exe)    echo "| Windows 10/11 (x64) | \`$n\` |" ;;
+              esac
+            done
+            echo
+            echo "Verify downloads with \`sha256sum -c SHA256SUMS\`."
+          } > notes.md
+          cat notes.md
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.package.outputs.version }}"
+          prerelease=""
+          [[ "$version" == *-* ]] && prerelease="--prerelease"
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "SanskritDictionaries $version" \
+            --notes-file notes.md \
+            --verify-tag $prerelease
