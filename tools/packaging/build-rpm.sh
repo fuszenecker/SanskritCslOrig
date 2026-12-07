@@ -44,7 +44,7 @@ rpmbuild -bb "$here/$pkg.spec" \
     --define "_topdir $work/rpmbuild" \
     --define "pkgversion $rpmversion" \
     --define "stagedir $root" \
-    --define "_binary_payload w19.xzdio"
+    --define "_binary_payload w19.zstdio"
 
 mkdir -p "$outdir"
 find "$work/rpmbuild/RPMS" -name '*.rpm' -exec cp {} "$outdir/" \;
