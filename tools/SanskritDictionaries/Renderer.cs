@@ -47,9 +47,17 @@ public sealed partial class Renderer(string output, bool color, int width, bool 
     };
     static readonly HashSet<string> BlockTags = ["div", "P", "H", "HI", "HI1", "br", "C1", "C2", "C3", "C4", "C5"];
 
-    [GeneratedRegex(@"\{\{((?:(?!\}\}).)*?)->((?:(?!\}\}).)*?)(?:\|(?:(?!\}\}).)*)?\}\}", RegexOptions.Singleline)]
+    // {{old->new||date|who|url|note}}; innermost first (no nested "{{"), applied until stable.
+    [GeneratedRegex(@"\{\{((?:(?!\}\}|\{\{).)*?)->((?:(?!\}\}|\{\{).)*?)(?:\|(?:(?!\}\}|\{\{).)*)?\}\}", RegexOptions.Singleline)]
     private static partial Regex CorrectionRe();
-    [GeneratedRegex(@"\{\{Lbody=([^}]+)\}\}")] public static partial Regex LBodyRe();
+    // Unterminated correction with metadata (lrv: "{{old->new||date|who|url|#}"): keep "new".
+    [GeneratedRegex(@"\{\{((?:(?!\{\{|\}\}).)*?)->([^|\n]*?)\|\|[^¦\n]*?(?=[#%@]\}|¦|\n|$)")]
+    private static partial Regex OpenCorrectionMetaRe();
+    // Unterminated bare correction (pw: "{{old->new …" closed by nothing): drop "{{old->".
+    [GeneratedRegex(@"\{\{(?:(?!\{\{|\}\}).)*?->")] private static partial Regex OpenCorrectionRe();
+    // Alternate headword. Canonical {{Lbody=N}}; the data also has {{Lbody-N}}, {{Lbody=N}
+    // and bare {{N}} (ap), all meaning the same.
+    [GeneratedRegex(@"\{\{\s*(?:Lbody\s*[=-]\s*)?([0-9][0-9.]*)\s*\}\}?")] public static partial Regex LBodyRe();
     [GeneratedRegex(@"\{part=[^}]*\}")] private static partial Regex PartRe();
     [GeneratedRegex(@"<(?:info|lbinfo|pb|pc|vn|listinfo|symbol)\b(?:""[^""]*""|[^>""])*/?>|</vn>|<eid>[^<]*")] private static partial Regex DropRe();
     [GeneratedRegex(@"<[^<>]+>|\{[#%@]|[#%@]\}|¦|[ⒶⒷⒸⒹⓃⓇⓉⓈⓊⓋⓌⓍⓎⓏ]|\n")] private static partial Regex TokenRe();
@@ -92,7 +100,13 @@ public sealed partial class Renderer(string output, bool color, int width, bool 
 
     public static string Preprocess(string body)
     {
-        body = CorrectionRe().Replace(body, m => m.Groups[2].Value);
+        for (string prev = ""; prev != body;)
+        {
+            prev = body;
+            body = CorrectionRe().Replace(body, m => m.Groups[2].Value);
+        }
+        body = OpenCorrectionMetaRe().Replace(body, m => m.Groups[2].Value);
+        body = OpenCorrectionRe().Replace(body, "");
         body = PartRe().Replace(body, "");
         body = LBodyRe().Replace(body, "");   // normally resolved by the caller; never show it raw
         body = DropRe().Replace(body, "");
